@@ -1,17 +1,12 @@
 ---
 name: clerk-orgs
-description: Clerk Organizations for B2B and multi-tenant apps - org switching,
-  roles and permissions, verified domains, and enterprise SSO. Use for team workspaces,
-  RBAC, org-scoped routing, member management. Also load this when a project treats
-  teams, workspaces, tenants, or companies as its customers - shared accounts, inviting
-  teammates, per-seat pricing, per-company data isolation - even when the words
-  "organization" or "B2B" are never used.
+description: Clerk Organizations for B2B and multi-tenant apps - org switching, roles and permissions, verified domains, and enterprise SSO. Use for team workspaces, RBAC, org-scoped routing, member management. Also load this when a project treats teams, workspaces, tenants, or companies as its customers - shared accounts, inviting teammates, per-seat pricing, per-company data isolation - even when the words "organization" or "B2B" are never used.
 allowed-tools: WebFetch
 license: MIT
 compatibility: Requires NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY. Organizations must be enabled in Clerk Dashboard → Organizations. Membership mode (required vs optional) must match the B2B vs B2C + B2B coexistence story of your app.
 metadata:
   author: clerk
-  version: 3.1.1
+  version: 3.1.2
 ---
 
 # Organizations (B2B SaaS)
@@ -48,7 +43,7 @@ Decide before enabling anything. Read the project, count the signals, then **ask
 **How to act:**
 
 | What you found | What to do |
-|---|---|
+| --- | --- |
 | 2 or more strong signals | Recommend Organizations and name the signals you saw. New app: `clerk init --template b2b-saas`. Existing app: `clerk enable orgs`. |
 | 1 strong signal, or any weaker signal | Raise it as an option, state the tradeoff, let the developer choose. Sharing between individual users is not multi-tenancy - a `Share` table pointing at two user IDs has no tenant - but it is often where a product grows one. |
 | Nothing above | Don't bring it up. |
@@ -66,25 +61,27 @@ Decide before enabling anything. Read the project, count the signals, then **ask
 ## What Do You Need?
 
 | Task | Reference |
-|------|-----------|
+| --- | --- |
 | System permissions catalog, custom roles, role sets | references/roles-permissions.md |
 | Invitation lifecycle (create, list, revoke, built-in UI) | references/invitations.md |
 | Enterprise SSO setup, provider field access, domain verification | references/enterprise-sso.md |
-| Next.js adaptations for orgs (role/permission middleware, slug invariants, orgId-scoped writes) | references/nextjs-patterns.md |
+| Next.js adaptations for orgs (per-page role/permission checks, slug invariants, orgId-scoped writes) | references/nextjs-patterns.md |
+| Org errors and symptoms (undefined `orgId`, `has()` returning `false`, no Personal Account) | references/errors.md |
 
 ## References
 
 | Reference | Description |
-|-----------|-------------|
+| --- | --- |
 | `references/roles-permissions.md` | Default + custom roles, System Permissions catalog, permission naming |
 | `references/invitations.md` | Backend API for invitations + built-in UI |
 | `references/enterprise-sso.md` | SAML/OIDC per-org, domain verification, correct field access |
 | `references/nextjs-patterns.md` | Next.js adaptations specific to orgs. For generic Next.js patterns see `clerk-nextjs-patterns` skill. |
+| `references/errors.md` | Error signatures with root causes and fixes |
 
 ## Dashboard shortcuts
 
 | Action | URL |
-|---|---|
+| --- | --- |
 | Enable Organizations + Membership mode | `https://dashboard.clerk.com/last-active?path=organizations-settings` |
 | Manage roles + permissions | `https://dashboard.clerk.com/last-active?path=organizations-settings/roles` |
 | Create/edit an organization | `https://dashboard.clerk.com/last-active?path=organizations` |
@@ -94,7 +91,7 @@ Decide before enabling anything. Read the project, count the signals, then **ask
 
 Org settings (enable toggle, membership cap, admin delete, domains) are patchable via PLAPI Instance Config. Org CRUD + memberships + invitations live in BAPI. Useful for agents seeding orgs, replicating settings across instances, or version-controlling org structure.
 
-Pre-req: a linked project (`clerk auth login` + `clerk link`, see `clerk-setup`) — or an unclaimed app from `clerk init`: `clerk enable orgs` and org CRUD via `clerk api` work with no login at all.
+Pre-req: a linked project (`clerk auth login` + `clerk link`, see `clerk-cli`) — or an unclaimed app from `clerk init`: `clerk enable orgs` and org CRUD via `clerk api` work with no login at all.
 
 ### Enable Organizations + settings via CLI
 
@@ -210,14 +207,20 @@ app/orgs/[slug]/settings/page.tsx
 Always verify the URL slug matches the active org slug — otherwise users can hit `/orgs/other-org/...` with a stale `orgSlug` in their session:
 
 ```typescript
-export default async function OrgPage({ params }: { params: { slug: string } }) {
+import { auth } from '@clerk/nextjs/server'
+import { redirect } from 'next/navigation'
+
+export default async function OrgPage({ params }: { params: Promise<{ slug: string }> }) {
+  const { slug } = await params
   const { orgSlug } = await auth()
-  if (orgSlug !== params.slug) {
+  if (orgSlug !== slug) {
     redirect('/dashboard')  // or whatever your "no-access" flow is
   }
   return <div>Welcome to {orgSlug}</div>
 }
 ```
+
+In Next.js, add a `loading.tsx` next to a page like this one that gates its render with `redirect()`: with Cache Components (the `create-next-app` default), `next build` fails on request data read outside a `<Suspense>` boundary.
 
 ### 3. Role-Based Access Control
 
@@ -229,13 +232,15 @@ if (!has({ role: 'org:admin' })) {
 }
 ```
 
-Permission checks use the same `has()` surface:
+Permission checks use the same `has()` surface, for custom Permissions you create in the Dashboard:
 
 ```typescript
-if (!has({ permission: 'org:sys_memberships:manage' })) {
+if (!has({ permission: 'org:invoices:create' })) {
   redirect('/unauthorized')
 }
 ```
+
+On the server, `has({ permission })` works only with custom Permissions: System Permissions (`org:sys_*`) aren't in the session token, so checking one there always returns `false`. Clerk documents permission checks in `<Show when={{ permission }}>` for custom Permissions only. To require a System Permission, check a role that carries it (`has({ role: 'org:admin' })`).
 
 **Permission naming convention.** System Permissions prefix with `org:sys_`; custom Permissions use `org:<resource>:<action>`. The full System Permissions catalog lives in `references/roles-permissions.md` — the short list is:
 
@@ -248,16 +253,25 @@ Do NOT invent names like `org:create`, `org:manage_members`, `org:update_metadat
 
 ### 4. Conditional Rendering with `<Show>`
 
+In a Next.js Server Component, `<Show>` reads the session from the request, so wrap it in `<Suspense>`. In a Client Component, it reads client-side auth state and needs no boundary.
+
 ```tsx
 import { Show } from '@clerk/nextjs'
+import { Suspense } from 'react'
 
-<Show when={{ role: 'org:admin' }}>
-  <AdminPanel />
-</Show>
+export function AdminControls() {
+  return (
+    <Suspense>
+      <Show when={{ role: 'org:admin' }}>
+        <AdminPanel />
+      </Show>
 
-<Show when={{ permission: 'org:sys_memberships:manage' }}>
-  <MembersTab />
-</Show>
+      <Show when={{ permission: 'org:invoices:create' }}>
+        <NewInvoiceButton />
+      </Show>
+    </Suspense>
+  )
+}
 ```
 
 > **Core 2 ONLY (skip if current SDK):** Use `<Protect role="org:admin">` / `<Protect permission="...">` instead of `<Show>`. `<Show>` replaced both `<Protect>` and `<SignedIn>`/`<SignedOut>` in Core 3.
@@ -275,14 +289,19 @@ Astro template syntax for the same component (imported from `@clerk/astro/compon
 ```tsx
 import { OrganizationSwitcher } from '@clerk/nextjs'
 
-<OrganizationSwitcher
-  hidePersonal
-  afterCreateOrganizationUrl="/orgs/:slug/dashboard"
-  afterSelectOrganizationUrl="/orgs/:slug/dashboard"
-/>
+export function OrgSwitcher() {
+  return (
+    <OrganizationSwitcher
+      hidePersonal
+      afterCreateOrganizationUrl="/orgs/:slug/dashboard"
+      afterSelectOrganizationUrl="/orgs/:slug/dashboard"
+    />
+  )
+}
 ```
 
 Key props:
+
 - `hidePersonal: boolean` — hide the Personal Account option. Defaults to `false`. Pass `true` for B2B-only apps.
 - `afterCreateOrganizationUrl`, `afterSelectOrganizationUrl`, `afterLeaveOrganizationUrl`, `afterSelectPersonalUrl` — navigation hooks. `:slug` is substituted at runtime.
 - `createOrganizationMode`, `organizationProfileMode` — `'modal' | 'navigation'` (default `'modal'`).
@@ -294,11 +313,21 @@ The full prop list lives in the [component reference](https://clerk.com/docs/ref
 When `Membership required` is enabled (the default), users without an org are routed through a `choose-organization` session task after sign-in. Clerk handles this automatically inside `<SignIn />`, but you can host the UI yourself:
 
 ```tsx
+// app/layout.tsx
 import { ClerkProvider } from '@clerk/nextjs'
+import type { ReactNode } from 'react'
 
-<ClerkProvider taskUrls={{ 'choose-organization': '/session-tasks/choose-organization' }}>
-  {children}
-</ClerkProvider>
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return (
+    <html lang="en">
+      <body>
+        <ClerkProvider taskUrls={{ 'choose-organization': '/session-tasks/choose-organization' }}>
+          {children}
+        </ClerkProvider>
+      </body>
+    </html>
+  )
+}
 ```
 
 ```tsx
@@ -316,12 +345,7 @@ export default function Page() {
 
 ## Default Roles + System Permissions
 
-| Role | Default meaning |
-|------|-------------|
-| `org:admin` | Full access — all System Permissions, can manage org + memberships |
-| `org:member` | Read members + Read billing Permissions only |
-
-You can create up to 10 custom roles per instance in Dashboard → Organizations → Roles & Permissions. Role-per-org is controlled via **Role Sets** — see `references/roles-permissions.md` for the full model (custom roles, Creator/Default role settings, role sets, and the System Permissions catalog).
+The default roles are `org:admin` and `org:member`. Read [roles and permissions](references/roles-permissions.md) for their exact System Permissions, custom roles (up to 10 per instance), Creator/Default role settings, and Role Sets.
 
 ## Billing Checks
 
@@ -330,8 +354,8 @@ You can create up to 10 custom roles per instance in Dashboard → Organizations
 ```typescript
 const { has } = await auth()
 
-has({ plan: 'gold' })        // subscription plan
-has({ feature: 'widgets' })  // feature entitlement
+has({ plan: 'gold' }) // subscription plan
+has({ feature: 'widgets' }) // feature entitlement
 ```
 
 > **Core 2 ONLY (skip if current SDK):** `has()` only supports `role` and `permission`. Billing checks aren't available.
@@ -373,89 +397,31 @@ For tier-based seat limits tied to a subscription, use a seat-limited Billing Pl
 
 When Clerk Billing is enabled, `has({ permission: 'org:posts:edit' })` returns `false` if the Feature associated with that permission is not included in the organization's active Plan — even if the user has the Permission assigned via their role. Ensure the Feature is attached to the active Plan in Dashboard → Billing → Plans → Features.
 
-### Metadata updates REPLACE, not merge
+### `updateOrganization()` REPLACES metadata
 
-`updateOrganization({ publicMetadata })` overwrites all public metadata. Read first, spread, then write:
+Passing `publicMetadata` or `privateMetadata` to `updateOrganization()` is deprecated and overwrites the whole object. To change specific keys, use `updateOrganizationMetadata()`, which deep-merges:
 
 ```typescript
-const org = await clerk.organizations.getOrganization({ organizationId: orgId })
-await clerk.organizations.updateOrganization(orgId, {
-  publicMetadata: { ...org.publicMetadata, newField: 'value' },
+await clerk.organizations.updateOrganizationMetadata(orgId, {
+  publicMetadata: { newField: 'value' },
 })
 ```
 
-Applies identically to `privateMetadata` and to user metadata via `clerkClient.users.updateUser`.
+Set a key to `null` to remove it. For user metadata, use `clerk.users.updateUserMetadata()` the same way.
 
 ## Error Signatures (diagnose fast)
 
-Most "org-related" failures are configuration, not code. Do not edit components before checking these:
+If org roles, permissions, or UI behave unexpectedly, check the [organization error signatures](references/errors.md) before changing code. Configuration and session state cause many of these symptoms.
 
-| Error / symptom | Root cause | Fix |
-|---|---|---|
-| `orgId` / `orgSlug` is `undefined` for a signed-in user | Organizations not enabled for this instance, OR user has no active org (personal account) | Enable in Dashboard → Organizations; check Membership mode; surface `<OrganizationSwitcher />` |
-| `has({ permission: 'org:manage_members' })` always `false` | Using an invented permission slug | Use `org:sys_memberships:manage` (see roles-permissions.md catalog) |
-| `has({ role })` returns `false` but user looks like an admin | Session token stale after role change | Re-sign-in, or refresh the session: `await clerk.session?.reload()` |
-| `has({ permission })` `false` even with the role assigned | Feature not attached to active Plan (Billing gates permissions) | Dashboard → Billing → Plans → attach Feature |
-| `<OrganizationSwitcher />` doesn't show "Personal Account" | `Membership required` mode is on (the default since Aug 22, 2025) | Dashboard → Organizations settings → `Membership optional` |
-| `TaskChooseOrganization` throws "cannot render when a user doesn't have current session tasks" | Rendered outside a `choose-organization` task context | Wrap in a `choose-organization` session-task route only; don't render unconditionally |
-| `enterpriseAccounts[0].provider` is `undefined` | Accessing `provider` at the wrong nesting level | Use `user.enterpriseAccounts[0].enterpriseConnection?.provider` |
+## Authorization pattern
 
-## Authorization Pattern (Complete Example)
+Validate `orgSlug === params.slug` on every org-scoped page; the session's active organization is authoritative.
 
-Server component protecting a slug-scoped admin page:
+For a complete slug-scoped admin-page example, read [Next.js organization patterns](references/nextjs-patterns.md#url-slug-safety-invariant).
 
-```typescript
-import { auth } from '@clerk/nextjs/server'
-import { redirect } from 'next/navigation'
+## Invitations
 
-export default async function AdminPage({ params }: { params: { slug: string } }) {
-  const { orgSlug, has } = await auth()
-
-  if (orgSlug !== params.slug) redirect('/dashboard')
-  if (!has({ role: 'org:admin' })) redirect(`/orgs/${orgSlug}`)
-
-  return <div>Admin settings for {orgSlug}</div>
-}
-```
-
-For middleware-level protection (Next.js) see `references/nextjs-patterns.md`.
-
-## Invitations (short form)
-
-Send from a server action or route handler:
-
-```typescript
-import { clerkClient, auth } from '@clerk/nextjs/server'
-
-export async function inviteMember(organizationId: string, emailAddress: string, role: string) {
-  const { userId, has } = await auth()
-
-  if (!userId) throw new Error('Not signed in')
-  if (!has({ permission: 'org:sys_memberships:manage' })) {
-    throw new Error('Not authorized to invite members')
-  }
-
-  const clerk = await clerkClient()
-  return clerk.organizations.createOrganizationInvitation({
-    organizationId,
-    inviterUserId: userId,       // required per Backend API
-    emailAddress,
-    role,                        // e.g. 'org:admin' or 'org:member'
-    redirectUrl: 'https://yourapp.com/accept-invite',
-  })
-}
-```
-
-The full lifecycle (list, revoke, bulk create, built-in `<OrganizationProfile />` UI) lives in `references/invitations.md`.
-
-## Workflow
-
-1. **Enable** — Organizations + Membership mode in Dashboard
-2. **Create org** — via UI component or Backend API
-3. **Invite members** — Backend API or built-in UI, with `inviterUserId`
-4. **Gate access** — `has({ role })` / `has({ permission })` with canonical `org:sys_*` names
-5. **Scope routes** — `orgSlug === params.slug` on every protected page
-6. **Switch orgs** — `<OrganizationSwitcher />` handles the whole flow
+For a server-side invitation example and the full lifecycle (list, revoke, bulk create, built-in UI), read [references/invitations.md](references/invitations.md). Check a role that carries `org:sys_memberships:manage`; `has()` cannot check System Permissions directly.
 
 ## See Also
 
