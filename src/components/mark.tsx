@@ -3,20 +3,12 @@ import { cn } from "@/lib/utils";
 export function Mark({ className }: { className?: string }) {
   return (
     <svg
-      viewBox="0 0 32 32"
+      viewBox="0 0 64 64"
       className={cn(className)}
       aria-hidden
       focusable="false"
     >
-      <rect width="32" height="32" rx="8" fill="#DC4C3E" />
-      <path
-        d="M8.4 16.4 13.2 21.6 23.8 9.6"
-        fill="none"
-        stroke="#FFFFFF"
-        strokeWidth="3.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+      <image href="/favicon.svg" width="64" height="64" />
     </svg>
   );
 }
