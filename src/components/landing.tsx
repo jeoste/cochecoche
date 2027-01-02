@@ -1,6 +1,6 @@
 "use client";
 
-import { SignInButton, SignUpButton } from "@clerk/nextjs";
+import { SignInButton } from "@clerk/nextjs";
 import { Button } from "@/components/ui/button";
 import { Mark } from "@/components/mark";
 import { ProductPreview } from "@/components/product-preview";
@@ -19,9 +19,6 @@ export function Landing() {
           <SignInButton mode="redirect">
             <Button variant="ghost">Connexion</Button>
           </SignInButton>
-          <SignUpButton mode="redirect">
-            <Button className="hidden sm:inline-flex">Créer un compte</Button>
-          </SignUpButton>
         </div>
       </header>
 
@@ -36,13 +33,8 @@ export function Landing() {
             Cursor.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
-            <SignUpButton mode="redirect">
-              <Button size="lg" className="h-10 px-4">
-                Commencer
-              </Button>
-            </SignUpButton>
             <SignInButton mode="redirect">
-              <Button size="lg" variant="outline" className="h-10 px-4">
+              <Button size="lg" className="h-10 px-4">
                 Connexion
               </Button>
             </SignInButton>

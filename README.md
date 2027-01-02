@@ -7,7 +7,7 @@ Liste de tâches open-source (pense TickTick, en plus simple). Chaque compte a s
 
 ## Compte
 
-1. Ouvre le site, crée un compte
+1. Ouvre le site, connecte-toi (inscriptions fermées : le compte se crée dans Clerk)
 2. **Clés agent** → générer, copie-la une fois
 3. L’agent utilise `Authorization: Bearer cch_…`
 

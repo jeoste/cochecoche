@@ -8,7 +8,7 @@ web
 
 ## Users
 
-Public indie : alternative open-source à TickTick / Todoist. Chaque personne crée un compte Clerk et travaille dans son propre espace Neon. Pas d’équipes ni de partage entre comptes.
+Public indie : alternative open-source à TickTick / Todoist. Inscriptions fermées : les comptes se créent dans Clerk. Chaque compte travaille dans son propre espace Neon. Pas d’équipes ni de partage entre comptes.
 
 ## Product Purpose
 
